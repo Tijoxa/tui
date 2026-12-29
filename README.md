@@ -60,3 +60,9 @@ Avec Click, installer l'extra `tui[click]` et déclarer les options sur le group
 Avec argparse, intercepter les options d'interface avant `parse_args()` et appeler `tui.argparse.open_form(parser, graphical=True)` pour `--gpui` ou `open_form(parser)` pour `--tui`. La fonction retourne le `Namespace` validé ou `None` si le formulaire se ferme sans exécution.
 
 La fenêtre GPUI propose les thèmes **Light**, **Dark** et **Auto**. Le mode **Auto** suit l'apparence du système.
+
+## Publier les wheels
+
+Configurer le secret Actions `PYTHON_PACKAGES_TOKEN` avec un jeton GitHub limité au dépôt `Tijoxa/python-packages` et doté de la permission **Contents: Read and write**. Lancer **Release Python wheels** manuellement depuis `main`.
+
+Le workflow teste les wheels CPython 3.14 installées sur Windows x64, Linux x64, macOS Apple Silicon et macOS Intel. Il publie une release `tui-v<version>` et son manifeste `wheel-index.json` dans le dépôt public de l’index. Le workflow **Publish package index** de ce dépôt indexe ensuite la release lors de son prochain passage.

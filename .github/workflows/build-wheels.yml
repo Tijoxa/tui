@@ -1,0 +1,73 @@
+name: Build and test Python wheels
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            compatibility: manylinux_2_39
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            compatibility: "off"
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            compatibility: "off"
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            compatibility: "off"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig-dev libvulkan1 libwayland-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev patchelf pkg-config
+      - name: Check the Metal toolchain
+        if: runner.os == 'macOS'
+        run: |
+          if ! xcrun metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun metal --version
+      - name: Build the wheel
+        env:
+          TARGET: ${{ matrix.target }}
+          COMPATIBILITY: ${{ matrix.compatibility }}
+        run: |
+          rustup toolchain install stable --profile minimal
+          RUSTUP_TOOLCHAIN=stable uvx --from maturin==1.16.0 maturin build \
+            --release --locked --target "$TARGET" --compatibility "$COMPATIBILITY" \
+            --interpreter "$(python -c 'import sys; print(sys.executable)')" --out dist
+      - name: Test the installed wheel
+        run: |
+          uv pip install --system dist/*.whl
+          python -I -c 'from tui import Tui, _native; assert Tui().title == "Tui"; assert all(callable(getattr(_native, name)) for name in ("run_window", "run_form", "run_terminal"))'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
