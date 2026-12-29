@@ -1,0 +1,9 @@
+/target/
+/dist/
+.venv/
+.uv-cache/
+__pycache__/
+*.pyd
+*.so
+
+example/

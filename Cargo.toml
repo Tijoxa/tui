@@ -1,0 +1,13 @@
+[package]
+name = "tui"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+pyo3 = { version = "0.28.3", features = ["extension-module"] }
