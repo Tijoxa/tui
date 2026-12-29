@@ -56,3 +56,11 @@ def cli(
 ```
 
 Le formulaire reprend les paramètres résolus par Typer. Les booléens et les choix utilisent des boutons, les listes des lignes répétables et les tuples un contrôle par valeur. Les autres paramètres reçoivent une saisie texte que Typer convertit et valide. Laisser une option de côté conserve la valeur de défaut de la CLI. Le bouton **Run** exécute la commande après la fermeture du formulaire si les valeurs passent la validation.
+
+Sur une app Typer à sous-commandes, déclarer l'option sur le callback du groupe avec `@app.callback()`. Typer 0.26 accepte `Literal` seul. Pour `list[Literal[...]]`, placer `@literal_lists` de `tui.typer` sous `@app.command()`. L'adaptateur conserve les valeurs littérales dans la fonction Python et les présente comme des choix répétables dans le formulaire et le terminal.
+
+Avec Click, installer l'extra `tui[click]` et déclarer `click.option("--tui", is_flag=True, is_eager=True, expose_value=False, callback=open_form)` sur le groupe ou la commande. Le callback s'importe depuis `tui.click`.
+
+Avec argparse, placer un branchement sur `--tui` avant `parse_args()` et appeler `tui.argparse.open_form(parser)`. La fonction retourne le `Namespace` validé ou `None` si la fenêtre est fermée sans exécution.
+
+Les trois intégrations proposent les thèmes **Light**, **Dark** et **Auto**. Le mode **Auto** suit l'apparence du système.

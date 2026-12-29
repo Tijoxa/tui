@@ -10,5 +10,6 @@ crate-type = ["cdylib"]
 [dependencies]
 gpui = "0.3.0"
 gpui-component = "1.2.0"
+gpui-kit-assets = "1.2.0"
 gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
 pyo3 = { version = "0.28.3", features = ["extension-module"] }

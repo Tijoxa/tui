@@ -54,6 +54,7 @@ fn launch<V: Render + 'static>(
     let result = Rc::clone(&open_result);
 
     gpui_platform::application()
+        .with_assets(form::ThemeIcons)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
             initialize(cx);

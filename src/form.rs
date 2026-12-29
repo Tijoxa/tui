@@ -3,19 +3,41 @@ use gpui::{
     rgb,
 };
 use gpui_component::{
-    ActiveTheme, Root, StyledExt,
+    ActiveTheme, Icon, Root, Selectable, StyledExt, Theme, ThemeMode,
+    button::{Button, ButtonVariants},
     input::{Input, InputState},
 };
+use gpui_kit_assets::{IconName, icon_assets};
 use pyo3::prelude::*;
 
 type SlotSpec = (String, Vec<String>, bool);
 type FieldSpec = (String, String, bool, bool, Vec<SlotSpec>);
+type CommandSpec = (String, Vec<FieldSpec>);
+
+icon_assets!(pub(crate) ThemeIcons, [Monitor, Sun, Moon]);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Appearance {
+    Auto,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    fn apply(self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Auto => Theme::sync_system_appearance(Some(window), cx),
+            Self::Light => Theme::change(ThemeMode::Light, Some(window), cx),
+            Self::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
+        }
+    }
+}
 
 #[pyfunction]
 pub(crate) fn run_form(
     py: Python<'_>,
     title: String,
-    fields: Vec<FieldSpec>,
+    commands: Vec<CommandSpec>,
     submit: Py<PyAny>,
 ) -> PyResult<()> {
     let heading = title.clone();
@@ -25,7 +47,7 @@ pub(crate) fn run_form(
             (700., 640.),
             gpui_component::init,
             move |window, cx| {
-                let view = cx.new(|cx| Form::new(heading, fields, submit, window, cx));
+                let view = cx.new(|cx| Form::new(heading, commands, submit, window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             },
         )
@@ -89,7 +111,11 @@ impl Field {
 
 struct Form {
     title: SharedString,
-    fields: Vec<Field>,
+    commands: Vec<CommandSpec>,
+    fields: Vec<Option<Vec<Field>>>,
+    selected: usize,
+    appearance: Appearance,
+    _appearance_subscription: gpui::Subscription,
     submit: Py<PyAny>,
     error: Option<SharedString>,
 }
@@ -97,13 +123,43 @@ struct Form {
 impl Form {
     fn new(
         title: String,
-        specs: Vec<FieldSpec>,
+        commands: Vec<CommandSpec>,
         submit: Py<PyAny>,
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> Self {
+        let appearance = Appearance::Auto;
+        appearance.apply(window, cx);
+        let subscription = cx.observe_window_appearance(window, |form, window, cx| {
+            form.appearance.apply(window, cx);
+            cx.notify();
+        });
+        let mut form = Self {
+            title: title.into(),
+            fields: (0..commands.len()).map(|_| None).collect(),
+            commands,
+            selected: 0,
+            appearance,
+            _appearance_subscription: subscription,
+            submit,
+            error: None,
+        };
+        form.select(0, window, cx);
+        form
+    }
+
+    fn select(&mut self, index: usize, window: &mut Window, cx: &mut App) {
+        self.selected = index;
+        self.error = None;
+        let Some((_, specs)) = self.commands.get(index) else {
+            return;
+        };
+        if self.fields[index].is_some() {
+            return;
+        }
         let fields: Vec<_> = specs
-            .into_iter()
+            .iter()
+            .cloned()
             .map(|(label, help, required, repeat, slots)| {
                 let mut field = Field {
                     label: label.into(),
@@ -122,17 +178,15 @@ impl Form {
         if let Some(field) = fields.iter().find(|field| !field.rows.is_empty()) {
             field.focus_last_row(window, cx);
         }
-        Self {
-            title: title.into(),
-            fields,
-            submit,
-            error: None,
-        }
+        self.fields[index] = Some(fields);
     }
 
     fn submit(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let mut values = Vec::with_capacity(self.fields.len());
-        for field in &self.fields {
+        let Some(fields) = self.fields.get(self.selected).and_then(Option::as_ref) else {
+            return;
+        };
+        let mut values = Vec::with_capacity(fields.len());
+        for field in fields {
             let Some(rows) = field.values(cx) else {
                 self.error = Some(format!("Choose a value for {}.", field.label).into());
                 cx.notify();
@@ -148,7 +202,7 @@ impl Form {
         }
         let result = Python::attach(|py| {
             self.submit
-                .call1(py, (values,))?
+                .call1(py, (self.selected, values))?
                 .extract::<Option<String>>(py)
         });
         match result {
@@ -222,7 +276,9 @@ impl Form {
                                         let active = selected.as_ref() == Some(&choice);
                                         button(("choice", choice_index), choice.clone(), active, cx)
                                             .on_click(cx.listener(move |form, _, _, cx| {
-                                                form.fields[index].rows[row_index][slot] =
+                                                form.fields[form.selected].as_mut().unwrap()
+                                                    [index]
+                                                    .rows[row_index][slot] =
                                                     Control::Choice(Some(choice.clone()));
                                                 cx.notify();
                                             }))
@@ -233,7 +289,9 @@ impl Form {
                     .when(!field.required || field.rows.len() > 1, |row| {
                         row.child(button("remove", "Remove", false, cx).on_click(cx.listener(
                             move |form, _, _, cx| {
-                                form.fields[index].rows.remove(row_index);
+                                form.fields[form.selected].as_mut().unwrap()[index]
+                                    .rows
+                                    .remove(row_index);
                                 cx.notify();
                             },
                         )))
@@ -254,7 +312,8 @@ impl Form {
                         )
                         .on_click(cx.listener(
                             move |form, _, window, cx| {
-                                let field = &mut form.fields[index];
+                                let field =
+                                    &mut form.fields[form.selected].as_mut().unwrap()[index];
                                 field.add(window, cx);
                                 field.focus_last_row(window, cx);
                                 cx.notify();
@@ -281,9 +340,34 @@ impl Render for Form {
                     .py_4()
                     .border_b_1()
                     .border_color(theme.border)
-                    .text_xl()
-                    .font_semibold()
-                    .child(self.title.clone()),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(div().text_xl().font_semibold().child(self.title.clone()))
+                    .child(
+                        div().flex().gap_1().children(
+                            [
+                                ("System theme", IconName::Monitor, Appearance::Auto),
+                                ("Light theme", IconName::Sun, Appearance::Light),
+                                ("Dark theme", IconName::Moon, Appearance::Dark),
+                            ]
+                            .into_iter()
+                            .map(|(label, icon, appearance)| {
+                                Button::new(label)
+                                    .ghost()
+                                    .selected(self.appearance == appearance)
+                                    .icon(Icon::new(icon))
+                                    .tooltip(label)
+                                    .accessibility_label(label)
+                                    .on_click(cx.listener(move |form, _, window, cx| {
+                                        form.appearance = appearance;
+                                        appearance.apply(window, cx);
+                                        cx.notify();
+                                    }))
+                            }),
+                        ),
+                    ),
             )
             .child(
                 div()
@@ -291,9 +375,30 @@ impl Render for Form {
                     .flex_1()
                     .overflow_y_scroll()
                     .px_6()
+                    .when(self.commands.len() > 1, |body| {
+                        body.child(div().flex().flex_wrap().gap_2().py_3().children(
+                            self.commands.iter().enumerate().map(|(index, (label, _))| {
+                                button(
+                                    ("command", index),
+                                    label.clone(),
+                                    self.selected == index,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    move |form, _, window, cx| {
+                                        form.select(index, window, cx);
+                                        cx.notify();
+                                    },
+                                ))
+                            }),
+                        ))
+                    })
                     .children(
                         self.fields
-                            .iter()
+                            .get(self.selected)
+                            .and_then(Option::as_ref)
+                            .into_iter()
+                            .flatten()
                             .enumerate()
                             .map(|(index, field)| self.render_field(index, field, cx)),
                     ),
