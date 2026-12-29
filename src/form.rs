@@ -6,15 +6,14 @@ use gpui_component::{
     ActiveTheme, Icon, Root, Selectable, StyledExt, Theme, ThemeMode,
     button::{Button, ButtonVariants},
     input::{Input, InputState},
+    select::{Select, SelectState},
 };
 use gpui_kit_assets::{IconName, icon_assets};
 use pyo3::prelude::*;
 
-type SlotSpec = (String, Vec<String>, bool);
-type FieldSpec = (String, String, bool, bool, Vec<SlotSpec>);
-type CommandSpec = (String, Vec<FieldSpec>);
+use crate::{CommandSpec, SlotSpec};
 
-icon_assets!(pub(crate) ThemeIcons, [Monitor, Sun, Moon]);
+icon_assets!(pub(crate) ThemeIcons, [Monitor, Sun, Moon, ChevronDown, Check, Inbox]);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Appearance {
@@ -30,6 +29,23 @@ impl Appearance {
             Self::Light => Theme::change(ThemeMode::Light, Some(window), cx),
             Self::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
         }
+        Theme::update(cx, |theme| {
+            let (background, surface, foreground, border, muted) = if theme.mode.is_dark() {
+                (0x222326, 0x2d2e33, 0xdcdde1, 0x41434a, 0xabadb5)
+            } else {
+                (0xe8ecf1, 0xdce2ea, 0x303a49, 0xb9c4d2, 0x536378)
+            };
+            theme.background = rgb(background).into();
+            theme.foreground = rgb(foreground).into();
+            theme.border = rgb(border).into();
+            theme.input = rgb(border).into();
+            theme.secondary = rgb(surface).into();
+            theme.secondary_foreground = theme.foreground;
+            theme.muted = rgb(surface).into();
+            theme.muted_foreground = rgb(muted).into();
+            theme.popover = rgb(surface).into();
+            theme.popover_foreground = theme.foreground;
+        });
     }
 }
 
@@ -56,7 +72,7 @@ pub(crate) fn run_form(
 
 enum Control {
     Text(Entity<InputState>),
-    Choice(Option<SharedString>),
+    Choice(Entity<SelectState<Vec<String>>>),
 }
 
 struct Field {
@@ -66,9 +82,14 @@ struct Field {
     repeat: bool,
     slots: Vec<SlotSpec>,
     rows: Vec<Vec<Control>>,
+    default: Option<SharedString>,
 }
 
 impl Field {
+    fn shows_initial_row(&self) -> bool {
+        self.required || self.slots.iter().any(|(_, choices, _)| !choices.is_empty())
+    }
+
     fn add(&mut self, window: &mut Window, cx: &mut App) {
         self.rows.push(
             self.slots
@@ -81,7 +102,9 @@ impl Field {
                                 .masked(*hidden)
                         }))
                     } else {
-                        Control::Choice(None)
+                        Control::Choice(
+                            cx.new(|cx| SelectState::new(choices.clone(), None, window, cx)),
+                        )
                     }
                 })
                 .collect(),
@@ -91,11 +114,21 @@ impl Field {
     fn values(&self, cx: &App) -> Option<Vec<Vec<String>>> {
         self.rows
             .iter()
-            .map(|row| {
+            .enumerate()
+            .filter(|(index, row)| {
+                *index != 0
+                    || self.required
+                    || !self.shows_initial_row()
+                    || !row.iter().all(|control| match control {
+                        Control::Text(input) => input.read(cx).value().is_empty(),
+                        Control::Choice(select) => select.read(cx).selected_value().is_none(),
+                    })
+            })
+            .map(|(_, row)| {
                 row.iter()
                     .map(|control| match control {
                         Control::Text(input) => Some(input.read(cx).value().to_string()),
-                        Control::Choice(value) => value.as_ref().map(ToString::to_string),
+                        Control::Choice(select) => select.read(cx).selected_value().cloned(),
                     })
                     .collect()
             })
@@ -160,7 +193,7 @@ impl Form {
         let fields: Vec<_> = specs
             .iter()
             .cloned()
-            .map(|(label, help, required, repeat, slots)| {
+            .map(|(label, help, required, repeat, slots, default)| {
                 let mut field = Field {
                     label: label.into(),
                     help: help.into(),
@@ -168,8 +201,9 @@ impl Form {
                     repeat,
                     slots,
                     rows: Vec::new(),
+                    default: default.map(Into::into),
                 };
-                if required {
+                if field.shows_initial_row() {
                     field.add(window, cx);
                 }
                 field
@@ -256,6 +290,14 @@ impl Form {
                         .child(field.help.clone()),
                 )
             })
+            .when_some(field.default.as_ref(), |container, default| {
+                container.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("Default: {default}")),
+                )
+            })
             .children(field.rows.iter().enumerate().map(|(row_index, row)| {
                 div()
                     .id(("row", row_index))
@@ -266,32 +308,19 @@ impl Form {
                         let element = div().id(("slot", slot)).flex_1().min_w_0();
                         match control {
                             Control::Text(input) => element.child(Input::new(input)),
-                            Control::Choice(selected) => element
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .children(field.slots[slot].1.iter().enumerate().map(
-                                    |(choice_index, choice)| {
-                                        let choice: SharedString = choice.clone().into();
-                                        let active = selected.as_ref() == Some(&choice);
-                                        button(("choice", choice_index), choice.clone(), active, cx)
-                                            .on_click(cx.listener(move |form, _, _, cx| {
-                                                form.fields[form.selected].as_mut().unwrap()
-                                                    [index]
-                                                    .rows[row_index][slot] =
-                                                    Control::Choice(Some(choice.clone()));
-                                                cx.notify();
-                                            }))
-                                    },
-                                )),
+                            Control::Choice(select) => element
+                                .child(Select::new(select).placeholder("Choose a value").w_full()),
                         }
                     }))
                     .when(!field.required || field.rows.len() > 1, |row| {
                         row.child(button("remove", "Remove", false, cx).on_click(cx.listener(
-                            move |form, _, _, cx| {
-                                form.fields[form.selected].as_mut().unwrap()[index]
-                                    .rows
-                                    .remove(row_index);
+                            move |form, _, window, cx| {
+                                let field =
+                                    &mut form.fields[form.selected].as_mut().unwrap()[index];
+                                field.rows.remove(row_index);
+                                if field.rows.is_empty() && field.shows_initial_row() {
+                                    field.add(window, cx);
+                                }
                                 cx.notify();
                             },
                         )))
@@ -450,7 +479,7 @@ fn button(
         .px_3()
         .py_1()
         .rounded_md()
-        .cursor_pointer()
+        .cursor_default()
         .bg(bg)
         .text_color(color)
         .text_sm()

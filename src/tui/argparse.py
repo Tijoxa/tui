@@ -7,7 +7,6 @@ from threading import current_thread, main_thread
 
 from ._click_form import Field, Rows
 
-
 type Route = list[tuple[str, list[argparse.Action]]]
 
 
@@ -23,8 +22,10 @@ def _routes(parser: argparse.ArgumentParser) -> list[Route]:
                 seen.add(child)
                 for route in _routes(child):
                     routes.append([("", actions), (name, route[0][1]), *route[1:]])
-        elif "--tui" not in action.option_strings and action.help != argparse.SUPPRESS and not isinstance(
-            action, (argparse._HelpAction, argparse._VersionAction)
+        elif (
+            not {"--tui", "--gpui"}.intersection(action.option_strings)
+            and action.help != argparse.SUPPRESS
+            and not isinstance(action, (argparse._HelpAction, argparse._VersionAction))
         ):
             actions.append(action)
     return routes or [[("", actions)]]
@@ -33,14 +34,41 @@ def _routes(parser: argparse.ArgumentParser) -> list[Route]:
 def _field(action: argparse.Action) -> Field:
     label = action.option_strings[-1] if action.option_strings else action.dest
     help_text = action.help or ""
+    default = (
+        None
+        if action.required
+        or action.default is None
+        or action.default == argparse.SUPPRESS
+        else str(action.default)
+    )
     if action.nargs == 0 and not isinstance(action, argparse._CountAction):
-        choices = ["true", "false"] if isinstance(action, argparse.BooleanOptionalAction) else ["set"]
-        return label, help_text, action.required, False, [("Flag", choices, False)]
+        choices = (
+            ["true", "false"]
+            if isinstance(action, argparse.BooleanOptionalAction)
+            else ["set"]
+        )
+        return (
+            label,
+            help_text,
+            action.required,
+            False,
+            [("Flag", choices, False)],
+            default,
+        )
     choices = [] if action.choices is None else list(map(str, action.choices))
     hint = str(action.metavar or getattr(action.type, "__name__", "text"))
-    repeat = action.nargs in ("*", "+") or isinstance(action, (argparse._AppendAction, argparse._ExtendAction))
+    repeat = action.nargs in ("*", "+") or isinstance(
+        action, (argparse._AppendAction, argparse._ExtendAction)
+    )
     width = max(action.nargs, 1) if isinstance(action.nargs, int) else 1
-    return label, help_text, action.required, repeat, [(hint, choices, False)] * width
+    return (
+        label,
+        help_text,
+        action.required,
+        repeat,
+        [(hint, choices, False)] * width,
+        default,
+    )
 
 
 def _args(actions: list[argparse.Action], values: Rows, *, leaf: bool) -> list[str]:
@@ -60,7 +88,13 @@ def _args(actions: list[argparse.Action], values: Rows, *, leaf: bool) -> list[s
             options.extend([flag] * count)
         elif isinstance(action, argparse.BooleanOptionalAction):
             enabled = rows[0][0] == "true"
-            options.append(next(name for name in action.option_strings if name.startswith("--no-") != enabled))
+            options.append(
+                next(
+                    name
+                    for name in action.option_strings
+                    if name.startswith("--no-") != enabled
+                )
+            )
         elif action.nargs == 0:
             options.append(flag)
         elif action.nargs in ("*", "+"):
@@ -68,20 +102,28 @@ def _args(actions: list[argparse.Action], values: Rows, *, leaf: bool) -> list[s
         else:
             for first, *rest in rows:
                 options.extend([f"{flag}={first}", *rest])
-    return [*options, "--", *positionals] if leaf and positionals else [*options, *positionals]
+    return (
+        [*options, "--", *positionals]
+        if leaf and positionals
+        else [*options, *positionals]
+    )
 
 
-def open_form(parser: argparse.ArgumentParser) -> argparse.Namespace | None:
+def open_form(
+    parser: argparse.ArgumentParser, *, graphical: bool = False
+) -> argparse.Namespace | None:
     """Return parsed arguments when the form is submitted, or None on cancel."""
     if current_thread() is not main_thread():
         raise RuntimeError("The command form must be opened on the main thread")
 
-    from ._native import run_form
+    from ._native import run_form, run_terminal
 
     routes = _routes(parser)
     commands = [
-        (" ".join(name for name, _ in route if name),
-         [_field(action) for _, actions in route for action in actions])
+        (
+            " ".join(name for name, _ in route if name),
+            [_field(action) for _, actions in route for action in actions],
+        )
         for route in routes
     ]
     parsed = None
@@ -97,7 +139,9 @@ def open_form(parser: argparse.ArgumentParser) -> argparse.Namespace | None:
                 if name:
                     args.append(name)
                 end = cursor + len(actions)
-                args.extend(_args(actions, values[cursor:end], leaf=segment == len(route) - 1))
+                args.extend(
+                    _args(actions, values[cursor:end], leaf=segment == len(route) - 1)
+                )
                 cursor = end
             with redirect_stderr(errors):
                 parsed = parser.parse_args(args)
@@ -107,5 +151,6 @@ def open_form(parser: argparse.ArgumentParser) -> argparse.Namespace | None:
             return str(error)
         return None
 
-    run_form(parser.prog, commands, prepare)
+    render = run_form if graphical else run_terminal
+    render(parser.prog, commands, prepare)
     return parsed

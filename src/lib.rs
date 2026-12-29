@@ -8,6 +8,11 @@ use gpui::{
 use pyo3::{exceptions::PyRuntimeError, prelude::*};
 
 mod form;
+mod terminal;
+
+type SlotSpec = (String, Vec<String>, bool);
+type FieldSpec = (String, String, bool, bool, Vec<SlotSpec>, Option<String>);
+type CommandSpec = (String, Vec<FieldSpec>);
 
 struct MainView {
     message: SharedString,
@@ -94,5 +99,6 @@ fn launch<V: Render + 'static>(
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(run_window, module)?)?;
     module.add_function(wrap_pyfunction!(form::run_form, module)?)?;
+    module.add_function(wrap_pyfunction!(terminal::run_terminal, module)?)?;
     Ok(())
 }

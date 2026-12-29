@@ -3,7 +3,8 @@
 from enum import Enum
 from functools import wraps
 from inspect import signature
-from types import UnionType
+from operator import getitem
+from types import GenericAlias, UnionType
 from typing import Annotated, Literal, Union, get_args, get_origin, get_type_hints
 
 import typer
@@ -21,9 +22,13 @@ def literal_lists(command):
         metadata = ()
         if get_origin(annotation) is Annotated:
             annotation, *metadata = get_args(annotation)
-        optional = get_origin(annotation) in (Union, UnionType) and type(None) in get_args(annotation)
+        optional = get_origin(annotation) in (Union, UnionType) and type(
+            None
+        ) in get_args(annotation)
         if optional:
-            alternatives = [item for item in get_args(annotation) if item is not type(None)]
+            alternatives = [
+                item for item in get_args(annotation) if item is not type(None)
+            ]
             if len(alternatives) == 1:
                 annotation = alternatives[0]
         if get_origin(annotation) is list:
@@ -34,9 +39,10 @@ def literal_lists(command):
                     {f"VALUE_{i}": value for i, value in enumerate(get_args(item))},
                 )
                 choices[parameter.name] = choice
-                annotation = list[choice] | None if optional else list[choice]
+                collection = GenericAlias(list, choice)
+                annotation = collection | None if optional else collection
                 if metadata:
-                    annotation = Annotated[annotation, *metadata]
+                    annotation = getitem(Annotated, (annotation, *metadata))
                 hints[parameter.name] = annotation
                 parameter = parameter.replace(annotation=annotation)
         parameters.append(parameter)
@@ -53,7 +59,7 @@ def literal_lists(command):
                 ]
         return command(*bound.args, **bound.kwargs)
 
-    wrapped.__signature__ = original.replace(parameters=parameters)
+    wrapped.__dict__["__signature__"] = original.replace(parameters=parameters)
     wrapped.__annotations__ = hints
     return wrapped
 
@@ -64,4 +70,13 @@ def open_form(ctx: typer.Context, value: bool) -> None:
         from ._click_form import open_command_form
 
         open_command_form(ctx, UsageError)
+        ctx.exit()
+
+
+def open_gpui(ctx: typer.Context, value: bool) -> None:
+    """Eager callback for the graphical form."""
+    if value and not ctx.resilient_parsing:
+        from ._click_form import open_command_form
+
+        open_command_form(ctx, UsageError, graphical=True)
         ctx.exit()

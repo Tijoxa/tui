@@ -1,7 +1,7 @@
 [project]
 name = "tui"
 version = "0.1.0"
-description = "Launch native GPUI windows from Python command-line tools"
+description = "Ratatui and GPUI command forms for Python CLI tools"
 readme = "README.md"
 authors = [
 
