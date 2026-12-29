@@ -24,3 +24,35 @@ mon-outil = "mon_projet:cli"
 ```
 
 `uv run mon-outil` ouvre la fenêtre. `Tui.run()` s'exécute sur le thread principal et retourne quand la fenêtre se ferme. Maturin compile l'extension Rust lors de l'installation depuis les sources.
+
+## Formulaire Typer
+
+Installer l’extra `tui[typer]` avec une version compatible de Typer. Déclarer une option `--tui` avec un callback eager dans la commande à afficher. Le callback charge l’extension native à la demande.
+
+```python
+from typing import Annotated
+
+import typer
+
+app = typer.Typer()
+
+
+def launch_form(ctx: typer.Context, value: bool) -> None:
+    if value:
+        from tui.typer import open_form
+
+        open_form(ctx, value)
+
+
+@app.command()
+def cli(
+    name: Annotated[str, typer.Argument(help="Name to greet.")],
+    *,
+    tui: Annotated[bool, typer.Option(
+        "--tui", callback=launch_form, is_eager=True, expose_value=False,
+    )] = False,
+) -> None:
+    typer.echo(f"Hello, {name}!")
+```
+
+Le formulaire reprend les paramètres résolus par Typer. Les booléens et les choix utilisent des boutons, les listes des lignes répétables et les tuples un contrôle par valeur. Les autres paramètres reçoivent une saisie texte que Typer convertit et valide. Laisser une option de côté conserve la valeur de défaut de la CLI. Le bouton **Run** exécute la commande après la fermeture du formulaire si les valeurs passent la validation.
