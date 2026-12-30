@@ -26,7 +26,7 @@ jobs:
       - id: plan
         run: python .github/scripts/release_wheels.py plan
         env:
-          GH_TOKEN: ${{ secrets.PYTHON_PACKAGES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
 
   build:
     needs: plan
@@ -36,6 +36,8 @@ jobs:
   publish:
     needs: [plan, build]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,7 +50,7 @@ jobs:
           pattern: wheels-*
           merge-multiple: true
           path: dist
-      - name: Publish the wheels to Tijoxa/python-packages
+      - name: Publish the GitHub Release
         run: python .github/scripts/release_wheels.py publish
         env:
-          GH_TOKEN: ${{ secrets.PYTHON_PACKAGES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
