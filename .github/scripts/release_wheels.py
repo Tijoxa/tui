@@ -1,4 +1,4 @@
-"""Validate wheels and publish them to the public Python package index."""
+"""Validate wheels and publish GitHub Release assets."""
 
 import json
 import os
@@ -11,7 +11,6 @@ from pathlib import Path
 from zipfile import ZipFile
 
 PLATFORMS = ("win_amd64", "manylinux_2_39_x86_64", "macosx_*_arm64", "macosx_*_x86_64")
-INDEX_REPOSITORY = "Tijoxa/python-packages"
 
 
 def gh(*args: str) -> str:
@@ -59,9 +58,18 @@ def publish(repository: str, tag: str, release: dict | None, project: dict) -> N
         print(f"Release {tag} is already published.")
         return
 
-    draft_notes = f"Source commit: {os.environ['GITHUB_SHA']}"
-    if release is not None and (release["body"] or "").strip() != draft_notes:
+    commit = os.environ["GITHUB_SHA"]
+    if release is not None and release["target_commitish"] != commit:
         raise ValueError(f"Draft {tag} belongs to a different source commit.")
+    tag_pages = json.loads(
+        gh("api", "--paginate", "--slurp", f"repos/{repository}/tags?per_page=100")
+    )
+    tag_commit = next(
+        (ref["commit"]["sha"] for page in tag_pages for ref in page if ref["name"] == tag),
+        None,
+    )
+    if tag_commit is not None and tag_commit != commit:
+        raise ValueError(f"Tag {tag} points to {tag_commit}, expected {commit}.")
 
     wheels = wheel_assets(project)
     manifest = Path("dist/wheel-index.json")
@@ -70,11 +78,6 @@ def publish(repository: str, tag: str, release: dict | None, project: dict) -> N
     manifest.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
 
     if release is None:
-        tag_pages = json.loads(
-            gh("api", "--paginate", "--slurp", f"repos/{repository}/tags?per_page=100")
-        )
-        if any(ref["name"] == tag for page in tag_pages for ref in page):
-            raise ValueError(f"Unexpected existing tag {tag} in {repository}.")
         gh(
             "release",
             "create",
@@ -83,11 +86,11 @@ def publish(repository: str, tag: str, release: dict | None, project: dict) -> N
             repository,
             "--draft",
             "--target",
-            "main",
+            commit,
             "--title",
             f"{project['name']} {project['version']}",
             "--notes",
-            draft_notes,
+            f"Source commit: {commit}",
         )
     gh(
         "release",
@@ -106,7 +109,7 @@ def publish(repository: str, tag: str, release: dict | None, project: dict) -> N
             tag,
             "--draft=false",
             "--notes",
-            "CPython 3.14 wheels for tui.",
+            f"CPython 3.14 wheels for tui.\n\nSource commit: {commit}",
             "--repo",
             repository,
         )
@@ -127,10 +130,8 @@ def main() -> None:
         return
 
     if not os.environ.get("GH_TOKEN"):
-        sys.exit(
-            "Set the PYTHON_PACKAGES_TOKEN secret for the public index repository."
-        )
-    repository = INDEX_REPOSITORY
+        sys.exit("GH_TOKEN is missing.")
+    repository = os.environ["GITHUB_REPOSITORY"]
     tag = f"{project['name']}-v{project['version']}"
     release = release_for_tag(repository, tag)
     if command == "plan":
